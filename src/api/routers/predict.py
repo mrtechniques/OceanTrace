@@ -28,7 +28,15 @@ from src.api.config import (
     UPLOAD_DIR,
 )
 from src.api.dependencies import ModelManager, get_model_manager
-from src.api.schemas import GeospatialMetadata, PredictionUrls, PredictResponse
+from src.api.schemas import (
+    CentroidCoordinates,
+    GeospatialMetadata,
+    PolygonRegionMetrics,
+    PostprocessingStats,
+    PredictionUrls,
+    PredictResponse,
+)
+from src.detection.postprocessing import postprocess_prediction
 from src.detection.segmentation.predict import predict_oil_spill
 from src.detection.utils.visualization import (
     create_prediction_figure,
@@ -45,6 +53,7 @@ def _build_urls(prediction_id: str) -> PredictionUrls:
     return PredictionUrls(
         original_image_url=f"/api/results/{prediction_id}/original",
         mask_url=f"/api/results/{prediction_id}/mask",
+        cleaned_mask_url=f"/api/results/{prediction_id}/cleaned-mask",
         overlay_url=f"/api/results/{prediction_id}/overlay",
         details_url=f"/api/results/{prediction_id}",
     )
@@ -63,6 +72,7 @@ async def predict_spill_endpoint(
     norm_method: str = Form(DEFAULT_NORM_METHOD, description="Normalization method ('percentile', 'minmax', 'imagenet', 'zscore', 'none')"),
     tile_size: int = Form(DEFAULT_TILE_SIZE, description="Tile patch size for large satellite imagery"),
     overlap: int = Form(DEFAULT_OVERLAP, description="Tile overlap in pixels for seamless boundary blending"),
+    min_component_pixels: int = Form(25, description="Minimum connected component size (pixels) during mask cleanup"),
     manager: ModelManager = Depends(get_model_manager),
 ) -> PredictResponse:
     """Accept an uploaded image, run ResNet34 U-Net inference, and persist prediction assets."""
@@ -132,23 +142,36 @@ async def predict_spill_endpoint(
             detail=f"Inference pipeline execution error: {str(exc)}",
         )
 
-    # 5. Persist prediction artifacts to disk
+    # 5. Run geospatial postprocessing (morphological cleanup + CRS-aware polygons)
+    post_res = postprocess_prediction(
+        binary_mask=res.binary_mask,
+        probability_map=res.probability_map,
+        crs=res.metadata.get("crs"),
+        transform=res.metadata.get("transform"),
+        min_component_pixels=min_component_pixels,
+    )
+    cleaned_mask = post_res.refinement.cleaned_mask
+    geo_analysis = post_res.geospatial
+
+    # 6. Persist prediction artifacts to disk
     original_path = pred_dir / "original.png"
     mask_path = pred_dir / "mask.png"
+    cleaned_mask_path = pred_dir / "cleaned_mask.png"
     overlay_path = pred_dir / "overlay.png"
     details_path = pred_dir / "results.json"
 
     # Save original display image
     Image.fromarray(res.original_image).save(original_path)
 
-    # Save binary segmentation mask (0 / 255 PNG)
+    # Save raw and cleaned binary segmentation masks (0 / 255 PNG)
     Image.fromarray((res.binary_mask * 255).astype("uint8")).save(mask_path)
+    Image.fromarray((cleaned_mask * 255).astype("uint8")).save(cleaned_mask_path)
 
-    # Save 3-panel detection overlay visualization
+    # Save 3-panel detection overlay visualization using cleaned mask
     fig = create_prediction_figure(
         original_image=res.original_image,
         probability_map=res.probability_map,
-        binary_mask=res.binary_mask,
+        binary_mask=cleaned_mask,
         metadata=res.metadata,
     )
     save_prediction_visualization(fig, overlay_path)
@@ -194,9 +217,33 @@ async def predict_spill_endpoint(
         prob_max=res.metadata.get("prob_max", 0.0),
         prob_mean=res.metadata.get("prob_mean", 0.0),
         geospatial=geo_meta,
+        geospatial_measurements_available=geo_analysis.geospatial_measurements_available,
+        geospatial_unavailable_reason=geo_analysis.unavailable_reason,
+        polygon_count=geo_analysis.polygon_count,
+        spill_area_m2=geo_analysis.total_area_m2,
+        spill_area_hectares=geo_analysis.total_area_hectares,
+        spill_perimeter_m=geo_analysis.total_perimeter_m,
+        centroid=(
+            CentroidCoordinates(**geo_analysis.centroid)
+            if geo_analysis.centroid
+            else None
+        ),
+        geographic_bounding_box=geo_analysis.bounding_box,
+        individual_polygons=[
+            PolygonRegionMetrics(**p) for p in geo_analysis.individual_polygons
+        ],
+        geojson=geo_analysis.geojson,
+        postprocessing_stats=PostprocessingStats(
+            raw_pixel_count=post_res.refinement.raw_pixel_count,
+            cleaned_pixel_count=post_res.refinement.cleaned_pixel_count,
+            retained_components=post_res.refinement.retained_components,
+            removed_components=post_res.refinement.removed_components,
+            min_component_pixels=min_component_pixels,
+        ),
         urls=urls,
         original_image_url=urls.original_image_url,
         mask_url=urls.mask_url,
+        cleaned_mask_url=urls.cleaned_mask_url,
         overlay_url=urls.overlay_url,
         created_at=created_iso,
     )
@@ -257,6 +304,19 @@ def get_binary_mask(prediction_id: str) -> FileResponse:
     file_path = RESULTS_DIR / prediction_id / "mask.png"
     if not file_path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Spill mask not found.")
+    return FileResponse(file_path, media_type="image/png")
+
+
+@router.get(
+    "/results/{prediction_id}/cleaned-mask",
+    summary="Get Postprocessed Binary Spill Mask",
+    response_class=FileResponse,
+)
+def get_cleaned_binary_mask(prediction_id: str) -> FileResponse:
+    """Download the morphologically cleaned binary oil spill mask as a PNG."""
+    file_path = RESULTS_DIR / prediction_id / "cleaned_mask.png"
+    if not file_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cleaned spill mask not found.")
     return FileResponse(file_path, media_type="image/png")
 
 

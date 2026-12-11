@@ -6,6 +6,7 @@ const MonitorComponent = {
   spillLayer: null,
   sarLayer: null,
   aisLayerGroup: null,
+  geojsonLayer: null,
 
   render() {
     const scene = OceanTraceData.sarScenes[0];
@@ -181,12 +182,30 @@ const MonitorComponent = {
                 </div>
               </div>
 
-              <!-- Visual View Switcher (Overlay vs Mask vs Original) -->
+              <!-- Geospatial Postprocessing Measurements -->
+              <div id="result-geo-section" style="margin-bottom: 0.75rem; padding: 0.55rem; background: var(--ivory-50); border-radius: 4px; border: 1px solid var(--border-subtle);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                  <span style="font-size: 0.7rem; font-weight: 700; color: var(--blue-900); text-transform: uppercase;">Geospatial Postprocessing (WGS84)</span>
+                  <span id="result-poly-count" style="font-family: var(--font-mono); font-size: 0.7rem; color: var(--coral-600); font-weight: 700;">0 regions</span>
+                </div>
+                <div id="result-geo-available-grid" style="display: none; grid-template-columns: 1fr 1fr; gap: 0.4rem; font-size: 0.75rem;">
+                  <div><span style="color: var(--blue-700);">Area:</span> <strong id="result-geo-area" style="font-family: var(--font-mono); color: var(--coral-600);">--</strong></div>
+                  <div><span style="color: var(--blue-700);">Perimeter:</span> <strong id="result-geo-perim" style="font-family: var(--font-mono);">--</strong></div>
+                  <div style="grid-column: span 2;"><span style="color: var(--blue-700);">Centroid:</span> <strong id="result-geo-centroid" style="font-family: var(--font-mono);">--</strong></div>
+                  <div id="result-geo-regions-list" style="grid-column: span 2; margin-top: 0.25rem; font-family: var(--font-mono); font-size: 0.68rem; color: var(--blue-700);"></div>
+                </div>
+                <div id="result-geo-unavailable-msg" style="display: none; font-size: 0.72rem; color: var(--blue-700); font-style: italic;">
+                  Geospatial measurements unavailable (input lacks CRS/geotransform).
+                </div>
+              </div>
+
+              <!-- Visual View Switcher (Overlay vs Cleaned Mask vs Raw Mask vs Original) -->
               <div style="margin-bottom: 0.5rem;">
                 <div style="display: flex; gap: 0.25rem; background: var(--ivory-200); padding: 0.2rem; border-radius: 4px; margin-bottom: 0.4rem;">
-                  <button type="button" class="btn btn-sm btn-full active" id="btn-view-overlay" style="padding: 0.2rem 0.4rem; font-size: 0.72rem; background: var(--blue-600); color: white;">3-Panel Overlay</button>
-                  <button type="button" class="btn btn-secondary btn-sm btn-full" id="btn-view-mask" style="padding: 0.2rem 0.4rem; font-size: 0.72rem;">Binary Mask</button>
-                  <button type="button" class="btn btn-secondary btn-sm btn-full" id="btn-view-original" style="padding: 0.2rem 0.4rem; font-size: 0.72rem;">Original SAR</button>
+                  <button type="button" class="btn btn-sm btn-full active" id="btn-view-overlay" style="padding: 0.2rem 0.35rem; font-size: 0.70rem; background: var(--blue-600); color: white;">3-Panel</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-full" id="btn-view-cleaned-mask" style="padding: 0.2rem 0.35rem; font-size: 0.70rem;">Cleaned</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-full" id="btn-view-mask" style="padding: 0.2rem 0.35rem; font-size: 0.70rem;">Raw Mask</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-full" id="btn-view-original" style="padding: 0.2rem 0.35rem; font-size: 0.70rem;">Original</button>
                 </div>
                 <div style="position: relative; border-radius: 4px; overflow: hidden; border: 1px solid var(--border-medium); background: #000; min-height: 180px; display: flex; align-items: center; justify-content: center;">
                   <img id="prediction-result-img" src="" alt="Prediction Result" style="width: 100%; height: auto; max-height: 240px; object-fit: contain; display: block;">
@@ -527,14 +546,15 @@ const MonitorComponent = {
       });
     }
 
-    // Result view tabs (Overlay / Mask / Original)
+    // Result view tabs (Overlay / Cleaned Mask / Raw Mask / Original)
     const btnViewOverlay = document.getElementById('btn-view-overlay');
+    const btnViewCleaned = document.getElementById('btn-view-cleaned-mask');
     const btnViewMask = document.getElementById('btn-view-mask');
     const btnViewOrig = document.getElementById('btn-view-original');
     const resultImg = document.getElementById('prediction-result-img');
 
     const updateViewTabs = (activeBtn, url) => {
-      [btnViewOverlay, btnViewMask, btnViewOrig].forEach(btn => {
+      [btnViewOverlay, btnViewCleaned, btnViewMask, btnViewOrig].forEach(btn => {
         if (!btn) return;
         btn.classList.remove('active');
         btn.style.background = '';
@@ -554,6 +574,13 @@ const MonitorComponent = {
           updateViewTabs(btnViewOverlay, OceanTraceApi.resolveAssetUrl(this.currentResult.overlay_url));
         }
       });
+      if (btnViewCleaned) {
+        btnViewCleaned.addEventListener('click', () => {
+          if (this.currentResult && this.currentResult.cleaned_mask_url) {
+            updateViewTabs(btnViewCleaned, OceanTraceApi.resolveAssetUrl(this.currentResult.cleaned_mask_url));
+          }
+        });
+      }
       btnViewMask.addEventListener('click', () => {
         if (this.currentResult) {
           updateViewTabs(btnViewMask, OceanTraceApi.resolveAssetUrl(this.currentResult.mask_url));
@@ -561,7 +588,7 @@ const MonitorComponent = {
       });
       btnViewOrig.addEventListener('click', () => {
         if (this.currentResult) {
-          updateViewTabs(btnViewOrig, OceanTraceApi.resolveAssetUrl(this.currentResult.original_url));
+          updateViewTabs(btnViewOrig, OceanTraceApi.resolveAssetUrl(this.currentResult.original_url || this.currentResult.original_image_url));
         }
       });
     }
@@ -747,6 +774,14 @@ const MonitorComponent = {
       const result = await OceanTraceApi.predictSpill(fileToAnalyze, options);
       this.currentResult = result;
 
+      const covPct = result.spill_coverage_percentage ?? result.oil_spill_coverage_pct ?? 0;
+      const confPct = result.confidence != null
+        ? result.confidence * 100
+        : (result.mean_confidence_pct ?? null);
+      const dims = Array.isArray(result.input_dimensions)
+        ? { height: result.input_dimensions[0], width: result.input_dimensions[1] }
+        : (result.dimensions || { width: 0, height: 0 });
+
       // Populate results card
       if (resultsCard) {
         resultsCard.style.display = 'block';
@@ -761,18 +796,97 @@ const MonitorComponent = {
         }
 
         const covVal = document.getElementById('result-coverage-val');
-        if (covVal) covVal.textContent = `${result.oil_spill_coverage_pct.toFixed(2)} %`;
+        if (covVal) covVal.textContent = `${covPct.toFixed(2)} %`;
 
         const confVal = document.getElementById('result-conf-val');
         if (confVal) {
-          confVal.textContent = result.mean_confidence_pct != null ? `${result.mean_confidence_pct.toFixed(1)} %` : 'N/A';
+          confVal.textContent = confPct != null ? `${confPct.toFixed(1)} %` : 'N/A';
         }
 
         const dimVal = document.getElementById('result-dim-val');
-        if (dimVal) dimVal.textContent = `${result.dimensions.width} × ${result.dimensions.height} px`;
+        if (dimVal) dimVal.textContent = `${dims.width} × ${dims.height} px`;
 
         const modeVal = document.getElementById('result-mode-val');
-        if (modeVal) modeVal.textContent = result.metadata.mode || 'U-Net';
+        if (modeVal) modeVal.textContent = result.tiled_inference ? 'Tiled U-Net' : 'Direct U-Net';
+
+        // Populate Geospatial Postprocessing Measurements
+        const polyCountEl = document.getElementById('result-poly-count');
+        const geoGrid = document.getElementById('result-geo-available-grid');
+        const geoUnavail = document.getElementById('result-geo-unavailable-msg');
+        const geoAreaEl = document.getElementById('result-geo-area');
+        const geoPerimEl = document.getElementById('result-geo-perim');
+        const geoCentroidEl = document.getElementById('result-geo-centroid');
+        const geoRegionsList = document.getElementById('result-geo-regions-list');
+
+        if (polyCountEl) {
+          polyCountEl.textContent = `${result.polygon_count || 0} region${result.polygon_count === 1 ? '' : 's'}`;
+        }
+
+        if (result.geospatial_measurements_available) {
+          if (geoGrid) geoGrid.style.display = 'grid';
+          if (geoUnavail) geoUnavail.style.display = 'none';
+          if (geoAreaEl) {
+            const m2 = result.spill_area_m2 || 0;
+            const ha = result.spill_area_hectares || 0;
+            geoAreaEl.textContent = `${m2.toLocaleString()} m² (${ha.toFixed(2)} ha)`;
+          }
+          if (geoPerimEl) {
+            const perim = result.spill_perimeter_m || 0;
+            geoPerimEl.textContent = `${perim.toLocaleString()} m`;
+          }
+          if (geoCentroidEl) {
+            geoCentroidEl.textContent = result.centroid
+              ? `${result.centroid.lat.toFixed(5)}°, ${result.centroid.lon.toFixed(5)}°`
+              : 'None (no slick polygons)';
+          }
+          if (geoRegionsList) {
+            const polys = result.individual_polygons || [];
+            geoRegionsList.innerHTML = polys.length > 0
+              ? polys.slice(0, 4).map(p =>
+                  `• Region #${p.region_id}: ${p.area_m2.toLocaleString()} m² | Perim: ${p.perimeter_m.toLocaleString()} m`
+                ).join('<br>') + (polys.length > 4 ? `<br>+ ${polys.length - 4} more regions` : '')
+              : '';
+          }
+        } else {
+          if (geoGrid) geoGrid.style.display = 'none';
+          if (geoUnavail) {
+            geoUnavail.style.display = 'block';
+            geoUnavail.textContent = result.geospatial_unavailable_reason ||
+              'Geospatial measurements unavailable (input lacks CRS/geotransform).';
+          }
+        }
+
+        // Render GeoJSON polygons on Leaflet map if available
+        if (this.map) {
+          if (this.geojsonLayer) {
+            this.map.removeLayer(this.geojsonLayer);
+            this.geojsonLayer = null;
+          }
+          if (result.geojson && result.geojson.features && result.geojson.features.length > 0) {
+            this.geojsonLayer = L.geoJSON(result.geojson, {
+              style: {
+                color: '#EF8557',
+                weight: 2.5,
+                fillColor: '#EF8557',
+                fillOpacity: 0.45
+              },
+              onEachFeature: (feature, layer) => {
+                const props = feature.properties || {};
+                layer.bindPopup(`
+                  <div style="font-family: var(--font-sans); padding: 4px;">
+                    <div style="font-weight: 700; color: #226192; font-size: 12px;">Detected Spill Region #${props.region_id || ''}</div>
+                    <div style="font-family: var(--font-mono); font-size: 11px; margin-top: 3px;">
+                      • Area: <strong>${(props.area_m2 || 0).toLocaleString()} m²</strong> (${props.area_hectares || 0} ha)<br>
+                      • Perimeter: <strong>${(props.perimeter_m || 0).toLocaleString()} m</strong><br>
+                      • Centroid: <strong>${props.centroid_lat}, ${props.centroid_lon}</strong>
+                    </div>
+                  </div>
+                `);
+              }
+            }).addTo(this.map);
+            this.map.fitBounds(this.geojsonLayer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+          }
+        }
 
         // Set default image to overlay
         const resultImg = document.getElementById('prediction-result-img');
@@ -782,47 +896,60 @@ const MonitorComponent = {
 
         // Reset visual tabs
         const btnViewOverlay = document.getElementById('btn-view-overlay');
+        const btnViewCleaned = document.getElementById('btn-view-cleaned-mask');
         const btnViewMask = document.getElementById('btn-view-mask');
         const btnViewOrig = document.getElementById('btn-view-original');
         if (btnViewOverlay && btnViewMask && btnViewOrig) {
+          [btnViewCleaned, btnViewMask, btnViewOrig].forEach(b => {
+            if (!b) return;
+            b.classList.remove('active');
+            b.style.background = '';
+            b.style.color = '';
+          });
           btnViewOverlay.classList.add('active');
           btnViewOverlay.style.background = 'var(--blue-600)';
           btnViewOverlay.style.color = 'white';
-          btnViewMask.classList.remove('active');
-          btnViewMask.style.background = '';
-          btnViewMask.style.color = '';
-          btnViewOrig.classList.remove('active');
-          btnViewOrig.style.background = '';
-          btnViewOrig.style.color = '';
         }
       }
 
       // If spill detected, add to OceanTraceData incidents list dynamically
       if (result.spill_detected) {
         const newIncId = `INC-2026-${result.prediction_id.substring(0, 4).toUpperCase()}`;
+        const incCentroid = result.centroid ? [result.centroid.lat, result.centroid.lon] : [24.812, 57.240];
+        const incAreaKm2 = result.spill_area_m2 != null
+          ? parseFloat((result.spill_area_m2 / 1e6).toFixed(4))
+          : parseFloat((covPct * 0.85).toFixed(2));
+        const incPerimKm = result.spill_perimeter_m != null
+          ? parseFloat((result.spill_perimeter_m / 1000).toFixed(3))
+          : parseFloat((covPct * 1.4 + 2.1).toFixed(2));
+
         OceanTraceData.incidents[newIncId] = {
           id: newIncId,
           name: `U-Net Detection ${newIncId}`,
-          locationName: 'Detected SAR Target Area',
-          severity: result.oil_spill_coverage_pct > 5 ? 'High' : 'Medium',
-          centroid: [24.812, 57.240],
-          areaKm2: parseFloat((result.oil_spill_coverage_pct * 0.85).toFixed(2)),
-          perimeterKm: parseFloat((result.oil_spill_coverage_pct * 1.4 + 2.1).toFixed(2)),
-          modelConfidence: result.mean_confidence_pct != null ? Math.round(result.mean_confidence_pct) : 88,
+          locationName: result.centroid
+            ? `${result.centroid.lat.toFixed(3)}° N, ${result.centroid.lon.toFixed(3)}° E`
+            : 'Unreferenced Image Target',
+          severity: covPct > 5 ? 'High' : 'Medium',
+          centroid: incCentroid,
+          areaKm2: incAreaKm2,
+          perimeterKm: incPerimKm,
+          modelConfidence: confPct != null ? Math.round(confPct) : 88,
           minBackscatterDb: 22.4,
           status: 'Under AI Forensics Review'
         };
 
-        // Query backend spatial-temporal correlation engine
-        try {
-          const candidates = await OceanTraceApi.correlateVesselsWithSpill(
-            24.812, 57.240, new Date().toISOString(), 50.0
-          );
-          if (candidates && candidates.length > 0) {
-            console.log(`[OceanTrace] Correlated ${candidates.length} candidate vessels for ${newIncId}`);
+        // Query backend spatial-temporal correlation engine if georeferenced
+        if (result.centroid) {
+          try {
+            const candidates = await OceanTraceApi.correlateVesselsWithSpill(
+              incCentroid[0], incCentroid[1], new Date().toISOString(), 50.0
+            );
+            if (candidates && candidates.length > 0) {
+              console.log(`[OceanTrace] Correlated ${candidates.length} candidate vessels for ${newIncId}`);
+            }
+          } catch (corrErr) {
+            console.warn("[OceanTrace] Correlation query error:", corrErr);
           }
-        } catch (corrErr) {
-          console.warn("[OceanTrace] Correlation query error:", corrErr);
         }
       }
 
