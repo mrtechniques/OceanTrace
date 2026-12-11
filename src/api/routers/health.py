@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 
 from src.api.dependencies import ModelService, get_model_service
 from src.api.schemas import EvaluationMetrics, HealthResponse, ModelInfoResponse
+from src.simulation.providers import get_provider_status
 
 router = APIRouter(tags=["Health & Model Info"])
 
@@ -76,3 +77,13 @@ async def get_model_info(
             "Trained U-Net with ResNet34 encoder for marine oil spill segmentation on Sentinel-1 SAR imagery."
         ),
     )
+
+
+@router.get(
+    "/providers/status",
+    summary="External Data Provider & Simulation Status",
+    description="Reports whether Satellite, AIS, and Environmental feeds are running in simulation or live mode.",
+)
+async def get_providers_status():
+    """Return live vs simulation provider configuration status."""
+    return get_provider_status()

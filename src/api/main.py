@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.api.dependencies import ModelService
-from src.api.routers import ais, correlation, health, predict, satellite
+from src.api.routers import ais, correlation, forensics, health, predict, satellite
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("oceantrace.api")
@@ -75,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(ais.router, prefix="/api")
     app.include_router(satellite.router, prefix="/api")
     app.include_router(correlation.router, prefix="/api")
+    app.include_router(forensics.router, prefix="/api")
 
     # Mount static frontend assets if available
     ui_dir = REPO_ROOT / "ui"

@@ -8,9 +8,17 @@ const MonitorComponent = {
   aisLayerGroup: null,
   geojsonLayer: null,
 
+  ingestionMode: 'upload', // 'upload' | 'catalog'
+
   render() {
-    const scene = OceanTraceData.sarScenes[0];
-    const incidents = Object.values(OceanTraceData.incidents);
+    const scenes = App.state.satelliteScenes || [];
+    const activeScene = scenes.find(s => s.scene_id === App.state.selectedSceneId) || scenes[0] || {
+      scene_id: 'No Scene Selected',
+      orbit: '--',
+      resolution: '10 m / pixel',
+      polarization: 'VV + VH'
+    };
+    const incidents = Object.values(App.state.incidents);
 
     return `
       <div class="split-view">
@@ -33,11 +41,11 @@ const MonitorComponent = {
           <div id="monitor-map" class="map-canvas"></div>
 
           <!-- Bottom HUD Stats Pill -->
-          <div class="map-hud-pill">
-            <div><span style="color: var(--blue-300);">SCENE:</span> ${scene.id}</div>
-            <div><span style="color: var(--blue-300);">ORBIT:</span> ${scene.orbit}</div>
-            <div><span style="color: var(--blue-300);">RES:</span> ${scene.resolution}</div>
-            <div><span style="color: var(--blue-300);">POL:</span> ${scene.polarization}</div>
+          <div class="map-hud-pill" id="monitor-hud-pill">
+            <div><span style="color: var(--blue-300);">SCENE:</span> ${activeScene.scene_id}</div>
+            <div><span style="color: var(--blue-300);">ORBIT:</span> ${activeScene.orbit}</div>
+            <div><span style="color: var(--blue-300);">RES:</span> ${activeScene.resolution}</div>
+            <div><span style="color: var(--blue-300);">POL:</span> ${activeScene.polarization}</div>
           </div>
         </div>
 
@@ -89,13 +97,24 @@ const MonitorComponent = {
 
             <!-- Catalog Scene Container -->
             <div id="sar-catalog-section" style="display: none;">
-              <div class="form-group" style="margin-bottom: 0.85rem;">
-                <label class="form-label">Satellite Target Scene</label>
+              <div class="form-group" style="margin-bottom: 0.65rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+                  <label class="form-label" style="margin-bottom: 0;">Sentinel-1 Scene Catalog</label>
+                  <span id="catalog-source-badge" class="status-pill" style="font-size: 0.65rem; padding: 0.1rem 0.4rem; background: var(--ivory-300); color: var(--blue-800);">Simulator</span>
+                </div>
                 <select id="select-sar-scene" class="form-select">
-                  ${OceanTraceData.sarScenes.map(s => `
-                    <option value="${s.id}">${s.name} (${s.id.substring(0, 24)}...)</option>
-                  `).join('')}
+                  <option value="">Loading Sentinel-1 scenes...</option>
                 </select>
+              </div>
+              <div id="catalog-scene-meta" style="display: none; padding: 0.55rem; background: var(--ivory-50); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 0.72rem;">
+                <div style="display: flex; gap: 0.6rem; align-items: center;">
+                  <img id="catalog-scene-preview" src="" alt="Scene Preview" style="width: 56px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border-medium); background: #091A28;">
+                  <div style="flex: 1; font-family: var(--font-mono); font-size: 0.68rem; line-height: 1.45; color: var(--blue-800);">
+                    <div id="catalog-meta-sensor">--</div>
+                    <div id="catalog-meta-time">--</div>
+                    <div id="catalog-meta-compat" style="color: #137333; font-weight: 700;">--</div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -261,23 +280,33 @@ const MonitorComponent = {
 
           <!-- Detected Incidents List -->
           <div>
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; gap: 0.5rem;">
               <h4 style="font-family: var(--font-serif); font-size: 1.05rem; font-weight: 600; color: var(--blue-900);">
-                Detected Slick Incidents (${incidents.length})
+                Detected Slick Incidents (<span id="incident-count-val">${incidents.length}</span>)
               </h4>
-              <span style="font-size: 0.72rem; color: var(--blue-700); font-family: var(--font-mono);">CRS: EPSG:4326</span>
+              <button type="button" id="btn-toggle-demo" class="btn btn-secondary btn-sm" style="font-size: 0.68rem; padding: 0.2rem 0.5rem;">
+                ${App.state.demoMode ? 'Exit Demo Mode' : 'Load Demo Case'}
+              </button>
             </div>
 
-            <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-              ${incidents.map(inc => `
-                <div class="incident-card ${inc.id === OceanTraceData.activeIncidentId ? 'selected' : ''}" data-incident-id="${inc.id}">
+            <div id="incidents-list-container" style="display: flex; flex-direction: column; gap: 0.75rem;">
+              ${incidents.length === 0 ? `
+                <div class="card" style="background: var(--ivory-50); border: 1px dashed var(--border-medium); text-align: center; padding: 1.25rem 1rem;">
+                  <div style="font-size: 0.82rem; font-weight: 600; color: var(--blue-900);">No Active Detections</div>
+                  <p style="font-size: 0.74rem; color: var(--blue-700); margin-top: 0.25rem;">
+                    Upload a SAR image or select a Sentinel-1 catalog scene above to run U-Net segmentation, or click <strong>Load Demo Case</strong> to inspect sample data.
+                  </p>
+                </div>
+              ` : incidents.map(inc => `
+                <div class="incident-card ${inc.id === App.state.activeIncidentId ? 'selected' : ''}" data-incident-id="${inc.id}">
                   <div style="display: flex; align-items: center; justify-content: space-between;">
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
                       <span style="font-family: var(--font-mono); font-weight: 700; color: var(--blue-900); font-size: 0.88rem;">${inc.id}</span>
                       <span class="status-pill coral">${inc.severity}</span>
+                      ${inc.isDemo ? '<span class="status-pill" style="background: var(--ivory-300); color: var(--blue-800); font-size: 0.65rem;">DEMO</span>' : ''}
                     </div>
                     <span style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--coral-600); font-weight: 700;">
-                      ${inc.modelConfidence}% conf
+                      ${inc.modelConfidence != null ? `${inc.modelConfidence}% conf` : 'N/A'}
                     </span>
                   </div>
 
@@ -289,15 +318,15 @@ const MonitorComponent = {
                   <div class="incident-meta-grid">
                     <div class="meta-field">
                       <span class="meta-label">Geodesic Area</span>
-                      <span class="meta-value" style="color: var(--coral-600);">${inc.areaKm2} km²</span>
+                      <span class="meta-value" style="color: var(--coral-600);">${inc.areaKm2 != null ? `${inc.areaKm2} km²` : 'Unavailable'}</span>
                     </div>
                     <div class="meta-field">
                       <span class="meta-label">Perimeter</span>
-                      <span class="meta-value">${inc.perimeterKm} km</span>
+                      <span class="meta-value">${inc.perimeterKm != null ? `${inc.perimeterKm} km` : 'Unavailable'}</span>
                     </div>
                     <div class="meta-field">
-                      <span class="meta-label">SAR Contrast</span>
-                      <span class="meta-value">-${inc.contrastDb} dB</span>
+                      <span class="meta-label">Regions</span>
+                      <span class="meta-value">${inc.polygon_count != null ? inc.polygon_count : '--'}</span>
                     </div>
                     <div class="meta-field">
                       <span class="meta-label">Status</span>
@@ -321,8 +350,8 @@ const MonitorComponent = {
   },
 
   initMap() {
-    const scene = OceanTraceData.sarScenes[0];
-    const incident = OceanTraceData.incidents[OceanTraceData.activeIncidentId];
+    const activeInc = App.getActiveIncident();
+    const defaultCenter = activeInc && activeInc.centroid ? activeInc.centroid : [24.812, 57.240];
 
     if (this.map) {
       this.map.remove();
@@ -331,7 +360,7 @@ const MonitorComponent = {
     this.map = L.map('monitor-map', {
       zoomControl: true,
       attributionControl: false
-    }).setView(incident.centroid, 10);
+    }).setView(defaultCenter, 9);
 
     // Cartographic Maritime Tile Layer (Warm Ivory Tone)
     L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
@@ -339,64 +368,155 @@ const MonitorComponent = {
       subdomains: 'abcd'
     }).addTo(this.map);
 
-    // Draw Sentinel-1 SAR Bounding Box
-    this.sarLayer = L.rectangle(scene.bounds, {
-      color: '#226192',
-      weight: 1.5,
-      dashArray: '6, 6',
-      fillColor: '#226192',
-      fillOpacity: 0.05
-    }).addTo(this.map);
-    this.sarLayer.bindTooltip(`Sentinel-1A Swath Footprint [${scene.orbit}]`, { permanent: false, direction: 'top' });
-
-    // Draw Oil Spill Polygon (Synthetic realistic multi-polygon in Coral Orange)
-    const spillPolygonCoords = [
-      [24.845, 57.210],
-      [24.830, 57.265],
-      [24.805, 57.285],
-      [24.780, 57.250],
-      [24.795, 57.215],
-      [24.820, 57.195]
-    ];
-
-    this.spillLayer = L.polygon(spillPolygonCoords, {
-      color: '#EF8557',
-      weight: 2.5,
-      fillColor: '#EF8557',
-      fillOpacity: 0.45,
-      dashArray: '4, 2'
-    }).addTo(this.map);
-
-    this.spillLayer.bindPopup(`
-      <div style="font-family: var(--font-sans); padding: 4px;">
-        <div style="font-weight: 700; color: #226192; font-size: 13px; margin-bottom: 4px;">
-          Incident ${incident.id} (U-Net ResNet34)
+    // Draw Demo Spill Polygon only when Demo Mode is explicitly active
+    if (App.state.demoMode && activeInc && activeInc.isDemo) {
+      const spillPolygonCoords = [
+        [24.845, 57.210],
+        [24.830, 57.265],
+        [24.805, 57.285],
+        [24.780, 57.250],
+        [24.795, 57.215],
+        [24.820, 57.195]
+      ];
+      this.spillLayer = L.polygon(spillPolygonCoords, {
+        color: '#EF8557',
+        weight: 2.5,
+        fillColor: '#EF8557',
+        fillOpacity: 0.45,
+        dashArray: '4, 2'
+      }).addTo(this.map);
+      this.spillLayer.bindPopup(`
+        <div style="font-family: var(--font-sans); padding: 4px;">
+          <div style="font-weight: 700; color: #226192; font-size: 13px; margin-bottom: 4px;">
+            Demo Incident ${activeInc.id}
+          </div>
+          <div style="font-family: var(--font-mono); font-size: 11px; line-height: 1.5;">
+            • Area: <strong>${activeInc.areaKm2} km²</strong><br>
+            • Perimeter: <strong>${activeInc.perimeterKm} km</strong><br>
+            • Status: <strong>Simulated Demo Case</strong>
+          </div>
         </div>
-        <div style="font-family: var(--font-mono); font-size: 11px; line-height: 1.5;">
-          • Area: <strong>${incident.areaKm2} km²</strong><br>
-          • Perimeter: <strong>${incident.perimeterKm} km</strong><br>
-          • Confidence: <strong>${incident.modelConfidence}%</strong><br>
-          • Backscatter σ⁰: <strong>${incident.minBackscatterDb} dB</strong>
-        </div>
-      </div>
-    `);
+      `);
+    }
 
-    // Add pulse marker at centroid
-    const pulseIcon = L.divIcon({
-      className: 'custom-pulse-marker',
-      html: `
-        <div style="width: 20px; height: 20px; border-radius: 50%; background: rgba(239, 133, 87, 0.5); display: flex; align-items: center; justify-content: center;">
-          <div style="width: 8px; height: 8px; border-radius: 50%; background: #EF8557;"></div>
-        </div>
-      `,
-      iconSize: [20, 20],
-      iconAnchor: [10, 10]
-    });
-    L.marker(incident.centroid, { icon: pulseIcon }).addTo(this.map);
+    // Render active prediction GeoJSON if present
+    const pred = App.state.activePrediction;
+    if (pred && pred.geojson && pred.geojson.features && pred.geojson.features.length > 0) {
+      this.renderGeoJsonOnMap(pred.geojson);
+    }
 
     // AIS Vessel Layer Group
     this.aisLayerGroup = L.layerGroup().addTo(this.map);
     this.loadAndRenderAISVessels();
+    this.loadSatelliteScenes();
+  },
+
+  renderGeoJsonOnMap(geojson) {
+    if (!this.map) return;
+    if (this.geojsonLayer) {
+      this.map.removeLayer(this.geojsonLayer);
+      this.geojsonLayer = null;
+    }
+    if (geojson && geojson.features && geojson.features.length > 0) {
+      this.geojsonLayer = L.geoJSON(geojson, {
+        style: {
+          color: '#EF8557',
+          weight: 2.5,
+          fillColor: '#EF8557',
+          fillOpacity: 0.45
+        },
+        onEachFeature: (feature, layer) => {
+          const props = feature.properties || {};
+          layer.bindPopup(`
+            <div style="font-family: var(--font-sans); padding: 4px;">
+              <div style="font-weight: 700; color: #226192; font-size: 12px;">Detected Spill Region #${props.region_id || ''}</div>
+              <div style="font-family: var(--font-mono); font-size: 11px; margin-top: 3px;">
+                • Area: <strong>${(props.area_m2 || 0).toLocaleString()} m²</strong> (${props.area_hectares || 0} ha)<br>
+                • Perimeter: <strong>${(props.perimeter_m || 0).toLocaleString()} m</strong><br>
+                • Centroid: <strong>${props.centroid_lat}, ${props.centroid_lon}</strong>
+              </div>
+            </div>
+          `);
+        }
+      }).addTo(this.map);
+      this.map.fitBounds(this.geojsonLayer.getBounds(), { padding: [30, 30], maxZoom: 13 });
+    }
+  },
+
+  async loadSatelliteScenes() {
+    const selectEl = document.getElementById('select-sar-scene');
+    try {
+      const scenes = await OceanTraceApi.searchSatelliteScenes();
+      App.state.satelliteScenes = scenes;
+      if (!selectEl) return;
+      if (!scenes || scenes.length === 0) {
+        selectEl.innerHTML = '<option value="">No Sentinel-1 scenes available</option>';
+        return;
+      }
+      if (!App.state.selectedSceneId) {
+        App.state.selectedSceneId = scenes[0].scene_id;
+      }
+      selectEl.innerHTML = scenes.map(s =>
+        `<option value="${s.scene_id}" ${s.scene_id === App.state.selectedSceneId ? 'selected' : ''}>${s.scene_name} (${s.scene_id.substring(0, 22)}...)</option>`
+      ).join('');
+      this.updateSelectedSceneUI(App.state.selectedSceneId);
+    } catch (err) {
+      if (selectEl) {
+        selectEl.innerHTML = '<option value="">Failed to load satellite catalog</option>';
+      }
+    }
+  },
+
+  updateSelectedSceneUI(sceneId) {
+    const scene = (App.state.satelliteScenes || []).find(s => s.scene_id === sceneId);
+    const metaBox = document.getElementById('catalog-scene-meta');
+    if (!scene) {
+      if (metaBox) metaBox.style.display = 'none';
+      return;
+    }
+    App.state.selectedSceneId = scene.scene_id;
+    if (metaBox) {
+      metaBox.style.display = 'block';
+      const previewEl = document.getElementById('catalog-scene-preview');
+      if (previewEl && scene.preview_url) {
+        previewEl.src = OceanTraceApi.resolveAssetUrl(scene.preview_url);
+      }
+      const sensorEl = document.getElementById('catalog-meta-sensor');
+      if (sensorEl) sensorEl.textContent = `${scene.sensor} · ${scene.polarization}`;
+      const timeEl = document.getElementById('catalog-meta-time');
+      if (timeEl) timeEl.textContent = `${scene.acquisition_utc} · Orbit ${scene.orbit}`;
+      const compatEl = document.getElementById('catalog-meta-compat');
+      if (compatEl) {
+        compatEl.textContent = scene.is_compatible_unet ? 'U-Net Compatible SAR Raster' : 'Incompatible Format';
+        compatEl.style.color = scene.is_compatible_unet ? '#137333' : 'var(--coral-600)';
+      }
+    }
+
+    // Update HUD pill
+    const hud = document.getElementById('monitor-hud-pill');
+    if (hud) {
+      hud.innerHTML = `
+        <div><span style="color: var(--blue-300);">SCENE:</span> ${scene.scene_id}</div>
+        <div><span style="color: var(--blue-300);">ORBIT:</span> ${scene.orbit}</div>
+        <div><span style="color: var(--blue-300);">RES:</span> ${scene.resolution}</div>
+        <div><span style="color: var(--blue-300);">POL:</span> ${scene.polarization}</div>
+      `;
+    }
+
+    // Update SAR footprint rectangle on map
+    if (this.map && scene.bounds) {
+      if (this.sarLayer) {
+        this.map.removeLayer(this.sarLayer);
+      }
+      this.sarLayer = L.rectangle(scene.bounds, {
+        color: '#226192',
+        weight: 1.5,
+        dashArray: '6, 6',
+        fillColor: '#226192',
+        fillOpacity: 0.05
+      }).addTo(this.map);
+      this.sarLayer.bindTooltip(`${scene.sensor} Footprint [${scene.orbit}]`, { permanent: false, direction: 'top' });
+    }
   },
 
   async loadAndRenderAISVessels() {
@@ -464,6 +584,7 @@ const MonitorComponent = {
 
     if (btnUploadMode && btnCatalogMode) {
       btnUploadMode.addEventListener('click', () => {
+        this.ingestionMode = 'upload';
         btnUploadMode.style.background = 'var(--blue-600)';
         btnUploadMode.style.color = 'white';
         btnUploadMode.style.borderColor = 'var(--blue-600)';
@@ -475,6 +596,7 @@ const MonitorComponent = {
       });
 
       btnCatalogMode.addEventListener('click', () => {
+        this.ingestionMode = 'catalog';
         btnCatalogMode.style.background = 'var(--blue-600)';
         btnCatalogMode.style.color = 'white';
         btnCatalogMode.style.borderColor = 'var(--blue-600)';
@@ -483,6 +605,27 @@ const MonitorComponent = {
         btnUploadMode.style.borderColor = '';
         uploadSec.style.display = 'none';
         catalogSec.style.display = 'block';
+        if (App.state.satelliteScenes.length === 0) {
+          this.loadSatelliteScenes();
+        }
+      });
+    }
+
+    const sceneSelect = document.getElementById('select-sar-scene');
+    if (sceneSelect) {
+      sceneSelect.addEventListener('change', (e) => {
+        this.updateSelectedSceneUI(e.target.value);
+      });
+    }
+
+    const demoBtn = document.getElementById('btn-toggle-demo');
+    if (demoBtn) {
+      demoBtn.addEventListener('click', () => {
+        if (App.state.demoMode) {
+          App.disableDemoMode();
+        } else {
+          App.enableDemoMode();
+        }
       });
     }
 
@@ -597,7 +740,7 @@ const MonitorComponent = {
     document.querySelectorAll('.btn-inspect-drift').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const incId = e.currentTarget.dataset.incidentId;
-        OceanTraceData.activeIncidentId = incId;
+        App.state.activeIncidentId = incId;
         App.navigateTo('forensics');
       });
     });
@@ -659,8 +802,9 @@ const MonitorComponent = {
     const resetBtn = document.getElementById('btn-reset-map');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        const incident = OceanTraceData.incidents[OceanTraceData.activeIncidentId];
-        this.map.setView(incident.centroid, 10);
+        const incident = App.getActiveIncident();
+        const center = incident && incident.centroid ? incident.centroid : [24.812, 57.240];
+        this.map.setView(center, 10);
       });
     }
   },
@@ -736,28 +880,44 @@ const MonitorComponent = {
     const modeSelect = document.getElementById('select-inference-mode');
     const inferenceMode = modeSelect ? modeSelect.value : 'tiled';
 
-    let fileToAnalyze = this.uploadedFile;
+    let fileToAnalyze = null;
+    let selectedScene = null;
 
-    // If no custom file was uploaded, create a synthetic SAR sample chip
-    if (!fileToAnalyze) {
-      // Create a 256x256 synthetic SAR canvas chip for demo simulation
-      const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#1B4E78';
-      ctx.fillRect(0, 0, 256, 256);
-      // Dark slick streak
-      ctx.fillStyle = '#0F293F';
-      ctx.beginPath();
-      ctx.ellipse(128, 128, 50, 20, Math.PI / 4, 0, 2 * Math.PI);
-      ctx.fill();
-
-      fileToAnalyze = await new Promise(resolve => {
-        canvas.toBlob(blob => {
-          resolve(new File([blob], 'catalog_scene_chip.png', { type: 'image/png' }));
-        }, 'image/png');
-      });
+    if (this.ingestionMode === 'catalog') {
+      const sceneId = App.state.selectedSceneId || (document.getElementById('select-sar-scene')?.value);
+      selectedScene = (App.state.satelliteScenes || []).find(s => s.scene_id === sceneId) || null;
+      if (!sceneId) {
+        if (errBanner && errMsg) {
+          errMsg.textContent = 'Please select a Sentinel-1 catalog scene first.';
+          errBanner.style.display = 'block';
+        }
+        return;
+      }
+      try {
+        runBtn.disabled = true;
+        if (prog) prog.style.display = 'block';
+        const progLabel = document.getElementById('inference-progress-label');
+        if (progLabel) progLabel.textContent = `Downloading Sentinel-1 scene ${sceneId}...`;
+        fileToAnalyze = await OceanTraceApi.downloadSatelliteSceneFile(sceneId);
+        if (progLabel) progLabel.textContent = 'Executing ResNet34 U-Net neural inference on downloaded SAR scene...';
+      } catch (dlErr) {
+        runBtn.disabled = false;
+        if (prog) prog.style.display = 'none';
+        if (errBanner && errMsg) {
+          errMsg.textContent = dlErr.message || 'Failed to download Sentinel-1 scene.';
+          errBanner.style.display = 'block';
+        }
+        return;
+      }
+    } else {
+      fileToAnalyze = this.uploadedFile;
+      if (!fileToAnalyze) {
+        if (errBanner && errMsg) {
+          errMsg.textContent = 'Please upload a PNG, JPG, or GeoTIFF SAR image, or switch to Catalog Scene mode.';
+          errBanner.style.display = 'block';
+        }
+        return;
+      }
     }
 
     try {
@@ -912,40 +1072,23 @@ const MonitorComponent = {
         }
       }
 
-      // If spill detected, add to OceanTraceData incidents list dynamically
-      if (result.spill_detected) {
-        const newIncId = `INC-2026-${result.prediction_id.substring(0, 4).toUpperCase()}`;
-        const incCentroid = result.centroid ? [result.centroid.lat, result.centroid.lon] : [24.812, 57.240];
-        const incAreaKm2 = result.spill_area_m2 != null
-          ? parseFloat((result.spill_area_m2 / 1e6).toFixed(4))
-          : parseFloat((covPct * 0.85).toFixed(2));
-        const incPerimKm = result.spill_perimeter_m != null
-          ? parseFloat((result.spill_perimeter_m / 1000).toFixed(3))
-          : parseFloat((covPct * 1.4 + 2.1).toFixed(2));
-
-        OceanTraceData.incidents[newIncId] = {
-          id: newIncId,
-          name: `U-Net Detection ${newIncId}`,
-          locationName: result.centroid
-            ? `${result.centroid.lat.toFixed(3)}° N, ${result.centroid.lon.toFixed(3)}° E`
-            : 'Unreferenced Image Target',
-          severity: covPct > 5 ? 'High' : 'Medium',
-          centroid: incCentroid,
-          areaKm2: incAreaKm2,
-          perimeterKm: incPerimKm,
-          modelConfidence: confPct != null ? Math.round(confPct) : 88,
-          minBackscatterDb: 22.4,
-          status: 'Under AI Forensics Review'
-        };
+      // Record unified detection result & create incident if spill detected
+      const newIncident = App.recordDetection(result, selectedScene);
+      if (newIncident) {
+        this.refreshIncidentsListDOM();
 
         // Query backend spatial-temporal correlation engine if georeferenced
-        if (result.centroid) {
+        if (newIncident.georeferenced && newIncident.centroid) {
           try {
             const candidates = await OceanTraceApi.correlateVesselsWithSpill(
-              incCentroid[0], incCentroid[1], new Date().toISOString(), 50.0
+              newIncident.centroid[0],
+              newIncident.centroid[1],
+              newIncident.timestamp_utc,
+              50.0
             );
+            App.state.correlationCandidates = candidates || [];
             if (candidates && candidates.length > 0) {
-              console.log(`[OceanTrace] Correlated ${candidates.length} candidate vessels for ${newIncId}`);
+              App.state.selectedCandidate = candidates[0];
             }
           } catch (corrErr) {
             console.warn("[OceanTrace] Correlation query error:", corrErr);
@@ -964,5 +1107,68 @@ const MonitorComponent = {
       if (prog) prog.style.display = 'none';
       if (window.lucide) lucide.createIcons();
     }
+  },
+
+  refreshIncidentsListDOM() {
+    const incidents = Object.values(App.state.incidents);
+    const countEl = document.getElementById('incident-count-val');
+    if (countEl) countEl.textContent = incidents.length;
+
+    const listEl = document.getElementById('incidents-list-container');
+    if (!listEl) return;
+
+    listEl.innerHTML = incidents.map(inc => `
+      <div class="incident-card ${inc.id === App.state.activeIncidentId ? 'selected' : ''}" data-incident-id="${inc.id}">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span style="font-family: var(--font-mono); font-weight: 700; color: var(--blue-900); font-size: 0.88rem;">${inc.id}</span>
+            <span class="status-pill coral">${inc.severity}</span>
+            ${inc.isDemo ? '<span class="status-pill" style="background: var(--ivory-300); color: var(--blue-800); font-size: 0.65rem;">DEMO</span>' : ''}
+          </div>
+          <span style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--coral-600); font-weight: 700;">
+            ${inc.modelConfidence != null ? `${inc.modelConfidence}% conf` : 'N/A'}
+          </span>
+        </div>
+
+        <p style="font-size: 0.78rem; color: var(--blue-700); margin-top: 0.35rem;">
+          <i data-lucide="map-pin" style="width: 12px; height: 12px; display: inline; vertical-align: -1px; margin-right: 2px;"></i>
+          ${inc.locationName}
+        </p>
+
+        <div class="incident-meta-grid">
+          <div class="meta-field">
+            <span class="meta-label">Geodesic Area</span>
+            <span class="meta-value" style="color: var(--coral-600);">${inc.areaKm2 != null ? `${inc.areaKm2} km²` : 'Unavailable'}</span>
+          </div>
+          <div class="meta-field">
+            <span class="meta-label">Perimeter</span>
+            <span class="meta-value">${inc.perimeterKm != null ? `${inc.perimeterKm} km` : 'Unavailable'}</span>
+          </div>
+          <div class="meta-field">
+            <span class="meta-label">Regions</span>
+            <span class="meta-value">${inc.polygon_count != null ? inc.polygon_count : '--'}</span>
+          </div>
+          <div class="meta-field">
+            <span class="meta-label">Status</span>
+            <span class="meta-value" style="font-size: 0.72rem; color: var(--blue-600);">${inc.status}</span>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 0.5rem; margin-top: 0.25rem;">
+          <button class="btn btn-secondary btn-sm btn-full btn-inspect-drift" data-incident-id="${inc.id}">
+            Inspect & Model Drift
+            <i data-lucide="arrow-right" style="width: 14px; height: 14px;"></i>
+          </button>
+        </div>
+      </div>
+    `).join('');
+
+    document.querySelectorAll('.btn-inspect-drift').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const incId = e.currentTarget.dataset.incidentId;
+        App.state.activeIncidentId = incId;
+        App.navigateTo('forensics');
+      });
+    });
   }
 };

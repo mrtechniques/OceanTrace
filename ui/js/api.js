@@ -192,24 +192,76 @@ const OceanTraceApi = {
    * Compare detected spill coordinates and observation timestamp against AIS tracks.
    */
   async correlateVesselsWithSpill(spillLat, spillLon, spillTimeUtc, radiusKm = 50.0) {
+    const res = await fetch(`${this.getBaseUrl()}/api/correlation/correlate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        spill_latitude: spillLat,
+        spill_longitude: spillLon,
+        spill_timestamp_utc: spillTimeUtc,
+        search_radius_km: radiusKm,
+        max_time_diff_hours: 24.0
+      })
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        if (err.detail) detail = err.detail;
+      } catch (_) {}
+      throw new Error(`Correlation failed: ${detail}`);
+    }
+    return await res.json();
+  },
+
+  /**
+   * GET /api/providers/status
+   * Check whether satellite, AIS, and environmental feeds are simulated or live.
+   */
+  async getProviderStatus() {
     try {
-      const res = await fetch(`${this.getBaseUrl()}/api/correlation/correlate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          spill_latitude: spillLat,
-          spill_longitude: spillLon,
-          spill_timestamp_utc: spillTimeUtc,
-          search_radius_km: radiusKm,
-          max_time_diff_hours: 24.0
-        })
-      });
+      const res = await fetch(`${this.getBaseUrl()}/api/providers/status`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
-      console.warn("[OceanTrace API] Correlation request failed:", err.message);
-      return [];
+      console.warn("[OceanTrace API] Provider status check failed:", err.message);
+      return null;
     }
+  },
+
+  /**
+   * GET /api/satellite/scenes/{sceneId}/download
+   * Download a Sentinel-1 scene raster as a File object ready for POST /api/predict.
+   */
+  async downloadSatelliteSceneFile(sceneId) {
+    const res = await fetch(`${this.getBaseUrl()}/api/satellite/scenes/${encodeURIComponent(sceneId)}/download`);
+    if (!res.ok) {
+      throw new Error(`Failed to download scene ${sceneId}: HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const ext = blob.type && blob.type.includes("tiff") ? "tif" : "png";
+    return new File([blob], `${sceneId}.${ext}`, { type: blob.type || "image/png" });
+  },
+
+  /**
+   * POST /api/forensics/analyze
+   * Run simulated backward drift trajectory analysis from detected spill coordinates.
+   */
+  async analyzeForensicDrift(payload) {
+    const res = await fetch(`${this.getBaseUrl()}/api/forensics/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const err = await res.json();
+        if (err.detail) detail = err.detail;
+      } catch (_) {}
+      throw new Error(`Forensic drift analysis failed: ${detail}`);
+    }
+    return await res.json();
   }
 };
 
