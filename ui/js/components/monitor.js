@@ -445,6 +445,13 @@ const MonitorComponent = {
 
   async loadSatelliteScenes() {
     const selectEl = document.getElementById('select-sar-scene');
+    const sourceBadge = document.getElementById('catalog-source-badge');
+    const prov = App.state.providerStatus?.satellite_provider;
+    if (sourceBadge && prov) {
+      sourceBadge.textContent = prov.is_simulated ? 'Simulator' : 'Live CDSE';
+      sourceBadge.style.background = prov.is_simulated ? 'var(--ivory-300)' : '#E6F4EA';
+      sourceBadge.style.color = prov.is_simulated ? 'var(--blue-800)' : '#137333';
+    }
     try {
       const scenes = await OceanTraceApi.searchSatelliteScenes();
       App.state.satelliteScenes = scenes;
@@ -527,7 +534,9 @@ const MonitorComponent = {
       const vessels = await OceanTraceApi.getAISVessels();
       vessels.forEach(v => {
         const isDark = v.ais_status && v.ais_status.includes('Dark');
-        const markerColor = isDark ? '#EF8557' : '#226192';
+        const isStale = Boolean(v.is_stale);
+        const isLive = v.data_source === 'live_aisstream';
+        const markerColor = (isDark || isStale) ? '#EF8557' : '#226192';
 
         // Render vessel position marker
         const shipIcon = L.divIcon({
@@ -542,13 +551,17 @@ const MonitorComponent = {
 
         const marker = L.marker([v.latitude, v.longitude], { icon: shipIcon });
         marker.bindPopup(`
-          <div style="font-family: var(--font-sans); padding: 4px; min-width: 180px;">
-            <div style="font-weight: 700; color: var(--blue-900); font-size: 13px;">${v.vessel_name}</div>
+          <div style="font-family: var(--font-sans); padding: 4px; min-width: 190px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;">
+              <span style="font-weight: 700; color: var(--blue-900); font-size: 13px;">${v.vessel_name}</span>
+              <span style="font-size: 9px; padding: 1px 4px; border-radius: 3px; background: ${isLive ? '#E6F4EA' : '#EAE6DE'}; color: ${isLive ? '#137333' : '#0F293F'}; font-family: var(--font-mono);">${isLive ? 'LIVE AIS' : 'SIMULATOR'}</span>
+            </div>
             <div style="font-size: 11px; color: var(--blue-700);">${v.vessel_type} · ${v.flag}</div>
             <div style="font-family: var(--font-mono); font-size: 10px; margin-top: 4px; line-height: 1.4;">
               • MMSI: <strong>${v.mmsi}</strong><br>
               • Speed: <strong>${v.speed_knots} kn</strong> @ ${v.heading_deg}°<br>
-              • Status: <strong style="color: ${isDark ? 'var(--coral-600)' : '#137333'};">${v.ais_status}</strong>
+              • Updated: <strong>${v.timestamp_utc}</strong><br>
+              • Status: <strong style="color: ${(isDark || isStale) ? 'var(--coral-600)' : '#137333'};">${v.ais_status}</strong>
             </div>
           </div>
         `);

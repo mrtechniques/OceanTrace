@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.api.dependencies import ModelService
 from src.api.routers import ais, correlation, forensics, health, predict, satellite
+from src.simulation.providers import ProviderManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("oceantrace.api")
@@ -38,7 +39,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         )
     except Exception as exc:
         logger.error("Failed to pre-warm model during startup: %s", exc)
+
+    pm = ProviderManager.get_instance()
+    if pm.data_mode == "live" and pm.ais_live.is_configured:
+        logger.info("OCEANTRACE_DATA_MODE=live: starting AISStream background client...")
+        pm.ais_live.start_background_stream()
+
     yield
+
+    if pm.ais_live.connected or pm.ais_live._task:
+        await pm.ais_live.stop_background_stream()
     logger.info("OceanTrace backend shutting down.")
 
 

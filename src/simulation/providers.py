@@ -233,145 +233,104 @@ class Sentinel1SimulatorProvider:
         return None
 
 
-class ProviderConfigurationError(RuntimeError):
-    """Raised when a live external provider is invoked without required credentials."""
+from src.simulation.ais import LiveAISProvider  # noqa: E402
+from src.simulation.satellite import (  # noqa: E402
+    CopernicusAPIError,
+    CopernicusCDSEProvider,
+    ProviderConfigurationError,
+)
 
 
-class CopernicusCDSEProvider:
+class ProviderManager:
     """
-    Live adapter for Copernicus Data Space Ecosystem (CDSE) OData/OAuth2 APIs.
-    Requires COPERNICUS_CDSE_CLIENT_ID and COPERNICUS_CDSE_CLIENT_SECRET environment variables.
+    Central provider registry respecting OCEANTRACE_DATA_MODE ("simulation" | "live").
+    Never silently mixes simulated and live data.
     """
 
-    TOKEN_URL = "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token"
-    ODATA_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
+    _instance: Optional["ProviderManager"] = None
 
-    def __init__(self) -> None:
-        self.client_id = os.getenv("COPERNICUS_CDSE_CLIENT_ID", "").strip()
-        self.client_secret = os.getenv("COPERNICUS_CDSE_CLIENT_SECRET", "").strip()
+    def __init__(self, sar_storage_dir: Optional[Path] = None) -> None:
+        self.sar_storage_dir = sar_storage_dir or Path("data/raw/sar")
+        self.ais_sim = AISSimulatorProvider()
+        self.sat_sim = Sentinel1SimulatorProvider(self.sar_storage_dir)
+        self.ais_live = LiveAISProvider()
+        self.sat_live = CopernicusCDSEProvider(self.sar_storage_dir / "cdse")
+
+    @classmethod
+    def get_instance(cls, sar_storage_dir: Optional[Path] = None) -> "ProviderManager":
+        if cls._instance is None:
+            cls._instance = cls(sar_storage_dir=sar_storage_dir)
+        return cls._instance
+
+    @classmethod
+    def reset_instance(cls) -> None:
+        cls._instance = None
 
     @property
-    def is_configured(self) -> bool:
-        return bool(self.client_id and self.client_secret)
+    def data_mode(self) -> str:
+        mode = os.getenv("OCEANTRACE_DATA_MODE", "simulation").strip().lower()
+        return mode if mode in ("simulation", "live") else "simulation"
 
-    def _require_credentials(self) -> None:
-        if not self.is_configured:
-            raise ProviderConfigurationError(
-                "Copernicus CDSE credentials are not configured. "
-                "Set COPERNICUS_CDSE_CLIENT_ID and COPERNICUS_CDSE_CLIENT_SECRET."
-            )
-
-    def search_scenes(
-        self,
-        min_lat: float,
-        min_lon: float,
-        max_lat: float,
-        max_lon: float,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-    ) -> List[Sentinel1Scene]:
-        self._require_credentials()
-        import httpx  # Lazy import
-
-        polygon_wkt = (
-            f"POLYGON(({min_lon} {min_lat},{max_lon} {min_lat},"
-            f"{max_lon} {max_lat},{min_lon} {max_lat},{min_lon} {min_lat}))"
-        )
-        filters = [
-            "Collection/Name eq 'SENTINEL-1'",
-            f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon_wkt}')",
-        ]
-        if start_date:
-            filters.append(f"ContentDate/Start gt {start_date}T00:00:00.000Z")
-        if end_date:
-            filters.append(f"ContentDate/Start lt {end_date}T23:59:59.999Z")
-
-        params = {"$filter": " and ".join(filters), "$top": 20}
-        with httpx.Client(timeout=15.0) as client:
-            resp = client.get(self.ODATA_URL, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
-
-        scenes: List[Sentinel1Scene] = []
-        for item in payload.get("value", []):
-            scenes.append(
-                Sentinel1Scene(
-                    scene_id=item.get("Id", ""),
-                    scene_name=item.get("Name", "Sentinel-1 Product"),
-                    sensor="Sentinel-1 IW GRD",
-                    orbit=str(item.get("OrbitDirection", "Unknown")),
-                    pass_direction=str(item.get("OrbitDirection", "Unknown")),
-                    acquisition_utc=item.get("ContentDate", {}).get("Start", ""),
-                    bounds=[[min_lat, min_lon], [max_lat, max_lon]],
-                    center=[(min_lat + max_lat) / 2.0, (min_lon + max_lon) / 2.0],
-                    is_compatible_unet=True,
+    def get_ais_provider(self) -> Any:
+        if self.data_mode == "live":
+            if not self.ais_live.is_configured:
+                raise ProviderConfigurationError(
+                    "OCEANTRACE_DATA_MODE is 'live', but AISSTREAM_API_KEY is not configured."
                 )
-            )
-        return scenes
+            return self.ais_live
+        return self.ais_sim
 
+    def get_satellite_provider(self) -> Any:
+        if self.data_mode == "live":
+            if not self.sat_live.is_configured:
+                raise ProviderConfigurationError(
+                    "OCEANTRACE_DATA_MODE is 'live', but COPERNICUS_CDSE_CLIENT_ID / "
+                    "COPERNICUS_CDSE_CLIENT_SECRET are not configured."
+                )
+            return self.sat_live
+        return self.sat_sim
 
-class LiveAISProvider:
-    """
-    Live adapter for external AIS providers (AISStream or Spire Maritime).
-    Requires AISSTREAM_API_KEY or SPIRE_AIS_API_KEY environment variables.
-    """
+    def get_status(self) -> Dict[str, Any]:
+        mode = self.data_mode
+        sat_live_status = self.sat_live.get_status()
+        ais_live_status = self.ais_live.get_status()
 
-    def __init__(self) -> None:
-        self.aisstream_key = os.getenv("AISSTREAM_API_KEY", "").strip()
-        self.spire_key = os.getenv("SPIRE_AIS_API_KEY", "").strip()
-
-    @property
-    def is_configured(self) -> bool:
-        return bool(self.aisstream_key or self.spire_key)
-
-    @property
-    def active_provider_name(self) -> Optional[str]:
-        if self.aisstream_key:
-            return "aisstream"
-        if self.spire_key:
-            return "spire"
-        return None
-
-    def get_vessels_in_bbox(
-        self,
-        min_lat: float,
-        min_lon: float,
-        max_lat: float,
-        max_lon: float,
-    ) -> List[VesselAISData]:
-        if not self.is_configured:
-            raise ProviderConfigurationError(
-                "Live AIS credentials are not configured. "
-                "Set AISSTREAM_API_KEY or SPIRE_AIS_API_KEY."
-            )
-        raise NotImplementedError(
-            f"Live streaming client for {self.active_provider_name} requires an active WebSocket/REST session."
-        )
+        return {
+            "data_mode": mode,
+            "satellite_provider": {
+                "active_source": "copernicus_cdse" if mode == "live" else "simulator",
+                "is_simulated": mode != "live",
+                "cdse_configured": sat_live_status["configured"],
+                "authenticated": sat_live_status["authenticated"] if mode == "live" else False,
+                "connected": sat_live_status["connected"] if mode == "live" else False,
+                "last_retrieval_utc": sat_live_status["last_retrieval_utc"],
+                "last_error": sat_live_status["last_error"],
+                "required_env_vars": sat_live_status["required_env_vars"],
+            },
+            "ais_provider": {
+                "active_source": "live_aisstream" if mode == "live" else "simulator",
+                "is_simulated": mode != "live",
+                "ais_configured": ais_live_status["configured"],
+                "connected": ais_live_status["connected"] if mode == "live" else False,
+                "authenticated": ais_live_status["authenticated"] if mode == "live" else False,
+                "vessel_count": (
+                    ais_live_status["vessel_count"]
+                    if mode == "live"
+                    else len(self.ais_sim.get_all_vessels())
+                ),
+                "last_message_utc": ais_live_status["last_message_utc"],
+                "last_error": ais_live_status["last_error"],
+                "reconnect_attempts": ais_live_status["reconnect_attempts"],
+                "required_env_vars": ais_live_status["required_env_vars"],
+            },
+            "environmental_provider": {
+                "active_source": "unavailable",
+                "is_simulated": True,
+                "cmems_era5_configured": False,
+            },
+        }
 
 
 def get_provider_status() -> Dict[str, Any]:
-    """Report current data mode and readiness of live satellite/AIS providers."""
-    requested_mode = os.getenv("OCEANTRACE_DATA_MODE", "simulation").strip().lower()
-    cdse = CopernicusCDSEProvider()
-    ais = LiveAISProvider()
-
-    return {
-        "data_mode": requested_mode if requested_mode in ("simulation", "live") else "simulation",
-        "satellite_provider": {
-            "active_source": "live_cdse" if (requested_mode == "live" and cdse.is_configured) else "simulator",
-            "is_simulated": not (requested_mode == "live" and cdse.is_configured),
-            "cdse_configured": cdse.is_configured,
-            "required_env_vars": ["COPERNICUS_CDSE_CLIENT_ID", "COPERNICUS_CDSE_CLIENT_SECRET"],
-        },
-        "ais_provider": {
-            "active_source": f"live_{ais.active_provider_name}" if (requested_mode == "live" and ais.is_configured) else "simulator",
-            "is_simulated": not (requested_mode == "live" and ais.is_configured),
-            "ais_configured": ais.is_configured,
-            "required_env_vars": ["AISSTREAM_API_KEY", "SPIRE_AIS_API_KEY"],
-        },
-        "environmental_provider": {
-            "active_source": "unavailable",
-            "is_simulated": True,
-            "cmems_era5_configured": False,
-        },
-    }
+    """Report current data mode and genuine connection/auth state of providers."""
+    return ProviderManager.get_instance().get_status()

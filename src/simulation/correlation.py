@@ -16,7 +16,7 @@ from src.simulation.models import (
     haversine_distance_km,
     km_to_nm,
 )
-from src.simulation.providers import AISSimulatorProvider
+from src.simulation.providers import AISSimulatorProvider, ProviderManager
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,13 @@ class VesselCorrelationEngine:
     Evaluates spatial-temporal proximity and behavioral anomalies between vessels and spills.
     """
 
-    def __init__(self, ais_provider: Optional[AISSimulatorProvider] = None) -> None:
-        self.ais_provider = ais_provider or AISSimulatorProvider()
+    def __init__(self, ais_provider: Optional[object] = None) -> None:
+        self._explicit_provider = ais_provider
+
+    def _get_provider(self) -> object:
+        if self._explicit_provider is not None:
+            return self._explicit_provider
+        return ProviderManager.get_instance().get_ais_provider()
 
     def correlate_spill(
         self,
@@ -49,7 +54,7 @@ class VesselCorrelationEngine:
         Rank vessels near a detected spill location based on spatial-temporal proximity
         and transponder anomalies.
         """
-        vessels = self.ais_provider.get_all_vessels()
+        vessels = self._get_provider().get_all_vessels()
         candidates: List[CandidateVesselEvidence] = []
 
         try:
@@ -160,6 +165,7 @@ class VesselCorrelationEngine:
                     risk_level=risk_level,
                     evidence_summary=evidence_summary,
                     is_culprit=is_culprit,
+                    data_source=getattr(v, "data_source", "simulation"),
                 )
             )
 

@@ -1,5 +1,6 @@
 """
-FastAPI router for AIS vessel tracking, live simulator broadcasts, and vessel details.
+FastAPI router for AIS vessel tracking, supporting simulation and live AISStream modes
+controlled by OCEANTRACE_DATA_MODE.
 """
 
 from __future__ import annotations
@@ -9,11 +10,19 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
 
 from src.simulation.models import VesselAISData
-from src.simulation.providers import AISSimulatorProvider
+from src.simulation.providers import ProviderConfigurationError, ProviderManager
 
 router = APIRouter(prefix="/ais", tags=["AIS Vessel Tracking"])
 
-_ais_provider = AISSimulatorProvider()
+
+def _get_ais_provider():
+    try:
+        return ProviderManager.get_instance().get_ais_provider()
+    except ProviderConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get(
@@ -28,9 +37,10 @@ async def get_vessels(
     max_lat: Optional[float] = Query(None, description="Northern bounding latitude"),
     max_lon: Optional[float] = Query(None, description="Eastern bounding longitude"),
 ) -> List[VesselAISData]:
+    provider = _get_ais_provider()
     if None not in (min_lat, min_lon, max_lat, max_lon):
-        return _ais_provider.search_vessels_in_bbox(min_lat, min_lon, max_lat, max_lon)
-    return _ais_provider.get_all_vessels()
+        return provider.search_vessels_in_bbox(min_lat, min_lon, max_lat, max_lon)
+    return provider.get_all_vessels()
 
 
 @router.get(
@@ -40,7 +50,8 @@ async def get_vessels(
     description="Retrieve vessel details and historical AIS trajectory by MMSI.",
 )
 async def get_vessel_by_mmsi(mmsi: str) -> VesselAISData:
-    vessel = _ais_provider.get_vessel_by_mmsi(mmsi)
+    provider = _get_ais_provider()
+    vessel = provider.get_vessel_by_mmsi(mmsi)
     if not vessel:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

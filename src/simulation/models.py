@@ -56,7 +56,9 @@ class VesselAISData(BaseModel):
     speed_knots: float = Field(..., description="Speed over ground (knots)")
     heading_deg: float = Field(..., description="Course over ground / heading (degrees)")
     timestamp_utc: str = Field(..., description="ISO 8601 UTC timestamp")
-    ais_status: str = Field(..., description="Broadcast status: 'Continuous Broadcast' or 'Dark Window'")
+    ais_status: str = Field(..., description="Broadcast status: 'Continuous Broadcast', 'Dark Window', 'Live Broadcast', or 'Stale'")
+    data_source: str = Field("simulation", description="Origin of AIS record: 'simulation' or 'live_aisstream'")
+    is_stale: bool = Field(False, description="True if last update exceeded staleness threshold")
     trajectory: List[AISTrajectoryPoint] = Field(default_factory=list, description="Historical track waypoints")
 
 
@@ -77,6 +79,7 @@ class Sentinel1Scene(BaseModel):
     download_url: Optional[str] = None
     cloud_coverage_pct: float = 0.0  # SAR penetrates clouds
     is_compatible_unet: bool = True
+    data_source: str = Field("simulation", description="Origin: 'simulation' or 'copernicus_cdse'")
 
 
 class CandidateVesselEvidence(BaseModel):
@@ -95,3 +98,4 @@ class CandidateVesselEvidence(BaseModel):
     risk_level: str = "Low"  # "Low", "Medium", "High"
     evidence_summary: str
     is_culprit: bool = False
+    data_source: str = Field("simulation", description="Origin of AIS data used for correlation")

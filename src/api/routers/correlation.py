@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from src.simulation.correlation import VesselCorrelationEngine
 from src.simulation.models import CandidateVesselEvidence
+from src.simulation.providers import ProviderConfigurationError
 
 router = APIRouter(prefix="/correlation", tags=["Vessel Correlation"])
 
@@ -36,10 +37,16 @@ class CorrelateSpillRequest(BaseModel):
     ),
 )
 async def correlate_vessels(req: CorrelateSpillRequest) -> List[CandidateVesselEvidence]:
-    return _correlation_engine.correlate_spill(
-        spill_lat=req.spill_latitude,
-        spill_lon=req.spill_longitude,
-        spill_time_utc=req.spill_timestamp_utc,
-        search_radius_km=req.search_radius_km,
-        max_time_diff_hours=req.max_time_diff_hours,
-    )
+    try:
+        return _correlation_engine.correlate_spill(
+            spill_lat=req.spill_latitude,
+            spill_lon=req.spill_longitude,
+            spill_time_utc=req.spill_timestamp_utc,
+            search_radius_km=req.search_radius_km,
+            max_time_diff_hours=req.max_time_diff_hours,
+        )
+    except ProviderConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
