@@ -76,8 +76,38 @@ class PredictionUrls(BaseModel):
 
     original_image_url: str = Field(..., description="Endpoint to download displayable original image")
     mask_url: str = Field(..., description="Endpoint to download binary spill mask (PNG)")
+    cleaned_mask_url: Optional[str] = Field(None, description="Endpoint to download postprocessed binary spill mask (PNG)")
     overlay_url: str = Field(..., description="Endpoint to download 3-panel visualization overlay")
     details_url: str = Field(..., description="Endpoint to retrieve full JSON prediction result")
+
+
+class CentroidCoordinates(BaseModel):
+    """Geographic centroid in WGS84 decimal degrees."""
+
+    lat: float = Field(..., description="Centroid latitude (WGS84)")
+    lon: float = Field(..., description="Centroid longitude (WGS84)")
+
+
+class PolygonRegionMetrics(BaseModel):
+    """Geodesic metrics for an individual disconnected spill polygon."""
+
+    region_id: int
+    area_m2: float
+    area_hectares: float
+    perimeter_m: float
+    centroid_lat: float
+    centroid_lon: float
+    bounding_box: List[float]
+
+
+class PostprocessingStats(BaseModel):
+    """Morphological refinement summary statistics."""
+
+    raw_pixel_count: int
+    cleaned_pixel_count: int
+    retained_components: int
+    removed_components: int
+    min_component_pixels: int
 
 
 class PredictResponse(BaseModel):
@@ -101,9 +131,39 @@ class PredictResponse(BaseModel):
     prob_max: float = Field(..., description="Maximum probability score in the scene")
     prob_mean: float = Field(..., description="Mean probability score across all pixels")
     geospatial: GeospatialMetadata = Field(default_factory=GeospatialMetadata, description="CRS and bounds info")
+    geospatial_measurements_available: bool = Field(
+        False,
+        description="True when valid CRS and geotransform allow real-world geodesic measurements",
+    )
+    geospatial_unavailable_reason: Optional[str] = Field(
+        None,
+        description="Explanation when geographic measurements cannot be calculated",
+    )
+    polygon_count: int = Field(0, description="Number of extracted geographic spill polygons")
+    spill_area_m2: Optional[float] = Field(None, description="Total geodesic spill area in square metres")
+    spill_area_hectares: Optional[float] = Field(None, description="Total geodesic spill area in hectares")
+    spill_perimeter_m: Optional[float] = Field(None, description="Total geodesic spill perimeter in metres")
+    centroid: Optional[CentroidCoordinates] = Field(None, description="WGS84 centroid of detected spill")
+    geographic_bounding_box: Optional[List[float]] = Field(
+        None,
+        description="WGS84 bounding box [min_lon, min_lat, max_lon, max_lat]",
+    )
+    individual_polygons: List[PolygonRegionMetrics] = Field(
+        default_factory=list,
+        description="Per-region geodesic area and perimeter measurements",
+    )
+    geojson: Optional[Dict[str, Any]] = Field(
+        None,
+        description="WGS84 GeoJSON FeatureCollection of spill polygons (when georeferenced)",
+    )
+    postprocessing_stats: Optional[PostprocessingStats] = Field(
+        None,
+        description="Morphological cleanup and component filtering counts",
+    )
     urls: PredictionUrls = Field(..., description="Direct links to view and download output assets")
     original_image_url: str = Field(..., description="Direct link to displayable original image")
     mask_url: str = Field(..., description="Direct link to binary spill mask PNG")
+    cleaned_mask_url: Optional[str] = Field(None, description="Direct link to postprocessed binary mask PNG")
     overlay_url: str = Field(..., description="Direct link to 3-panel visualization overlay PNG")
     created_at: str = Field(..., description="ISO 8601 UTC timestamp of creation")
 
