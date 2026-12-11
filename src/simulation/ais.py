@@ -14,6 +14,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.simulation.ais_base import AISProviderBase
 from src.simulation.models import AISTrajectoryPoint, VesselAISData
 from src.simulation.satellite import ProviderConfigurationError
 
@@ -35,7 +36,7 @@ def _parse_utc(ts_str: Optional[str]) -> datetime:
         return datetime.now(timezone.utc)
 
 
-class LiveAISProvider:
+class LiveAISProvider(AISProviderBase):
     """
     Live AIS data provider using AISStream WebSocket API.
     Requires AISSTREAM_API_KEY environment variable.
@@ -43,6 +44,10 @@ class LiveAISProvider:
     """
 
     WS_URL = "wss://stream.aisstream.io/v0/stream"
+
+    @property
+    def provider_name(self) -> str:
+        return "aisstream"
 
     def __init__(
         self,

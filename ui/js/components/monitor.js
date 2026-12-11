@@ -169,6 +169,12 @@ const MonitorComponent = {
               <i data-lucide="alert-triangle" style="width: 14px; height: 14px; display: inline; vertical-align: -2px; margin-right: 4px;"></i>
               <span id="inference-error-msg">Failed to connect to backend server.</span>
             </div>
+
+            <!-- SNAP & Preprocessing Compatibility Status -->
+            <div id="snap-compat-banner" style="margin-top: 0.6rem; padding: 0.45rem 0.65rem; background: var(--ivory-50); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 0.70rem; color: var(--blue-700); display: flex; justify-content: space-between; align-items: center;">
+              <span>ESA SNAP GPT: <strong id="snap-status-text">Checking...</strong></span>
+              <span id="ais-conn-status-text" style="font-family: var(--font-mono);">AIS: Checking...</span>
+            </div>
             <!-- Inference Results & Visualizer Container -->
             <div id="inference-results-card" class="card" style="display: none; margin-top: 1rem; border-color: var(--coral-500); background: var(--ivory-100);">
               <div class="card-header" style="margin-bottom: 0.5rem;">
@@ -446,7 +452,23 @@ const MonitorComponent = {
   async loadSatelliteScenes() {
     const selectEl = document.getElementById('select-sar-scene');
     const sourceBadge = document.getElementById('catalog-source-badge');
-    const prov = App.state.providerStatus?.satellite_provider;
+    const snapText = document.getElementById('snap-status-text');
+    const aisText = document.getElementById('ais-conn-status-text');
+
+    if (!App.state.providerStatus) {
+      App.state.providerStatus = await OceanTraceApi.getProviderStatus();
+    }
+    const status = App.state.providerStatus;
+    if (snapText && status?.snap_preprocessing) {
+      snapText.textContent = status.snap_preprocessing.snap_available ? 'Installed' : 'Unavailable (SNAP not installed)';
+      snapText.style.color = status.snap_preprocessing.snap_available ? '#137333' : 'var(--coral-600)';
+    }
+    if (aisText && status?.ais_provider) {
+      const a = status.ais_provider;
+      aisText.textContent = a.is_simulated ? 'AIS: Simulator' : (a.connected ? 'AIS: Live Connected' : 'AIS: Disconnected');
+      aisText.style.color = a.is_simulated ? 'var(--blue-700)' : (a.connected ? '#137333' : 'var(--coral-600)');
+    }
+    const prov = status?.satellite_provider;
     if (sourceBadge && prov) {
       sourceBadge.textContent = prov.is_simulated ? 'Simulator' : 'Live CDSE';
       sourceBadge.style.background = prov.is_simulated ? 'var(--ivory-300)' : '#E6F4EA';

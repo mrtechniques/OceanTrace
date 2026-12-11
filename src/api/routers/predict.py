@@ -37,6 +37,11 @@ from src.api.schemas import (
     PredictResponse,
 )
 from src.detection.postprocessing import postprocess_prediction
+from src.detection.preprocessing.loader import load_image
+from src.detection.preprocessing.model_compatibility import (
+    ModelCompatibilityError,
+    verify_model_compatibility,
+)
 from src.detection.segmentation.predict import predict_oil_spill
 from src.detection.utils.visualization import (
     create_prediction_figure,
@@ -124,7 +129,28 @@ async def predict_spill_endpoint(
             detail=f"Failed to save uploaded file: {str(exc)}",
         )
 
-    # 4. Run inference using pre-loaded model
+    # 4. Verify model input compatibility before running inference
+    try:
+        raw_img, raw_meta = load_image(upload_path)
+        compat_report = verify_model_compatibility(
+            raw_img,
+            metadata=raw_meta,
+            norm_method=norm_method,
+            require_georeferenced=False,
+        )
+    except ModelCompatibilityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Model input compatibility check failed: {exc}",
+        ) from exc
+    except Exception as exc:
+        logger.exception("Failed to inspect uploaded image %s", filename)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid or unreadable image file: {exc}",
+        ) from exc
+
+    # 5. Run inference using pre-loaded model
     try:
         model = manager.get_model()
         res = predict_oil_spill(
@@ -135,6 +161,7 @@ async def predict_spill_endpoint(
             tile_size=tile_size,
             overlap=overlap,
         )
+        res.metadata["compatibility_warnings"] = compat_report.warnings
     except Exception as exc:
         logger.exception("Inference failed for upload %s", filename)
         raise HTTPException(

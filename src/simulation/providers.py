@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.simulation.ais_base import AISProviderBase, CommercialAISAdapter
 from src.simulation.models import (
     AISTrajectoryPoint,
     CandidateVesselEvidence,
@@ -23,12 +24,33 @@ from src.simulation.models import (
 logger = logging.getLogger(__name__)
 
 
-class AISSimulatorProvider:
+class AISSimulatorProvider(AISProviderBase):
     """
     AIS Data Provider.
     Simulates real-world AIS transponder broadcasts across international shipping lanes
     (Gulf of Oman, Strait of Malacca, Arabian Sea).
     """
+
+    @property
+    def provider_name(self) -> str:
+        return "simulator"
+
+    @property
+    def is_configured(self) -> bool:
+        return True
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "provider": "simulator",
+            "configured": True,
+            "connected": True,
+            "authenticated": True,
+            "vessel_count": len(self._vessels),
+            "last_message_utc": None,
+            "last_error": None,
+            "reconnect_attempts": 0,
+            "required_env_vars": [],
+        }
 
     def __init__(self) -> None:
         self._vessels: List[VesselAISData] = self._init_vessel_database()
@@ -233,6 +255,7 @@ class Sentinel1SimulatorProvider:
         return None
 
 
+from src.detection.preprocessing.snap_pipeline import get_snap_status  # noqa: E402
 from src.simulation.ais import LiveAISProvider  # noqa: E402
 from src.simulation.satellite import (  # noqa: E402
     CopernicusAPIError,
@@ -243,7 +266,8 @@ from src.simulation.satellite import (  # noqa: E402
 
 class ProviderManager:
     """
-    Central provider registry respecting OCEANTRACE_DATA_MODE ("simulation" | "live").
+    Central provider registry respecting OCEANTRACE_DATA_MODE ("simulation" | "live")
+    and OCEANTRACE_AIS_PROVIDER ("aisstream" | "commercial").
     Never silently mixes simulated and live data.
     """
 
@@ -254,6 +278,7 @@ class ProviderManager:
         self.ais_sim = AISSimulatorProvider()
         self.sat_sim = Sentinel1SimulatorProvider(self.sar_storage_dir)
         self.ais_live = LiveAISProvider()
+        self.ais_commercial = CommercialAISAdapter()
         self.sat_live = CopernicusCDSEProvider(self.sar_storage_dir / "cdse")
 
     @classmethod
@@ -271,8 +296,20 @@ class ProviderManager:
         mode = os.getenv("OCEANTRACE_DATA_MODE", "simulation").strip().lower()
         return mode if mode in ("simulation", "live") else "simulation"
 
-    def get_ais_provider(self) -> Any:
+    @property
+    def live_ais_backend_name(self) -> str:
+        name = os.getenv("OCEANTRACE_AIS_PROVIDER", "aisstream").strip().lower()
+        return name if name in ("aisstream", "commercial") else "aisstream"
+
+    def get_ais_provider(self) -> AISProviderBase:
         if self.data_mode == "live":
+            if self.live_ais_backend_name == "commercial":
+                if not self.ais_commercial.is_configured:
+                    raise ProviderConfigurationError(
+                        "OCEANTRACE_DATA_MODE is 'live' with 'commercial' AIS, "
+                        "but COMMERCIAL_AIS_API_URL / COMMERCIAL_AIS_API_KEY are not configured."
+                    )
+                return self.ais_commercial
             if not self.ais_live.is_configured:
                 raise ProviderConfigurationError(
                     "OCEANTRACE_DATA_MODE is 'live', but AISSTREAM_API_KEY is not configured."
@@ -293,10 +330,12 @@ class ProviderManager:
     def get_status(self) -> Dict[str, Any]:
         mode = self.data_mode
         sat_live_status = self.sat_live.get_status()
-        ais_live_status = self.ais_live.get_status()
+        ais_target = self.ais_commercial if self.live_ais_backend_name == "commercial" else self.ais_live
+        ais_live_status = ais_target.get_status()
 
         return {
             "data_mode": mode,
+            "snap_preprocessing": get_snap_status(),
             "satellite_provider": {
                 "active_source": "copernicus_cdse" if mode == "live" else "simulator",
                 "is_simulated": mode != "live",
@@ -308,7 +347,7 @@ class ProviderManager:
                 "required_env_vars": sat_live_status["required_env_vars"],
             },
             "ais_provider": {
-                "active_source": "live_aisstream" if mode == "live" else "simulator",
+                "active_source": f"live_{ais_target.provider_name}" if mode == "live" else "simulator",
                 "is_simulated": mode != "live",
                 "ais_configured": ais_live_status["configured"],
                 "connected": ais_live_status["connected"] if mode == "live" else False,
